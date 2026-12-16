@@ -1,0 +1,347 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CLIENTE
+  RECEPCIONISTA
+  ADMINISTRADOR
+}
+
+enum BookingState {
+  PENDIENTE
+  CONFIRMADA
+  ATENDIDA
+  FINALIZADA
+  CANCELADA
+  NO_ASISTIO
+}
+
+enum CopyState {
+  RESERVADA
+  DISPONIBLE
+  EN_USO
+  ALQUILADA
+  REVISION
+  INACTIVA
+}
+
+enum RentalState {
+  RESERVADO
+  NO_RECOGIDO
+  PERDIDO
+  SOLICITADO
+  ACTIVO
+  DEVUELTO
+  CANCELADO
+}
+
+enum PaymentState {
+  PENDIENTE
+  VALIDADO
+  ANULADO
+  REEMBOLSO_PENDIENTE
+  REEMBOLSADO
+}
+
+enum PaymentKind {
+  ADELANTO
+  SALDO
+  ALQUILER
+  GARANTIA
+  EVENTO
+  DEUDA
+}
+
+enum EnrollmentState {
+  PENDIENTE
+  CONFIRMADA
+  CANCELADA
+}
+
+model User {
+  id                String        @id @default(cuid())
+  name              String
+  email             String        @unique
+  passwordHash      String
+  role              Role          @default(CLIENTE)
+  phone             String        @default("")
+  active            Boolean       @default(true)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(3)
+  sessions          AuthSession[]
+  bookings          Booking[]
+  rentals           Rental[]
+  enrollments       Enrollment[]
+  payments          Payment[]     @relation("Payer")
+  validatedPayments Payment[]     @relation("Validator")
+  audits            Audit[]
+}
+
+model AuthSession {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime @db.Timestamptz(3)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Game {
+  id          String    @id @default(cuid())
+  name        String
+  description String
+  rules       String    @default("")
+  image       String    @default("/art/adventure.png")
+  category    String
+  minPlayers  Int
+  maxPlayers  Int
+  minutes     Int
+  difficulty  String
+  local       Boolean   @default(true)
+  rentable    Boolean   @default(true)
+  active      Boolean   @default(true)
+  copies      Copy[]
+  bookings    Booking[]
+  rentals     Rental[]
+
+  @@index([category, active])
+}
+
+model Copy {
+  id        String     @id @default(cuid())
+  gameId    String
+  game      Game       @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  code      String     @unique
+  state     CopyState  @default(DISPONIBLE)
+  notes     String     @default("")
+  holds     Hold[]
+  rentals   Rental[]
+  uses      GameUse[]
+  incidents Incident[]
+
+  @@index([gameId, state])
+}
+
+model Table {
+  id       String    @id @default(cuid())
+  code     String    @unique
+  capacity Int
+  active   Boolean   @default(true)
+  bookings Booking[]
+}
+
+model Booking {
+  id        String       @id @default(cuid())
+  code      String       @unique
+  clientId  String
+  client    User         @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  tableId   String
+  table     Table        @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  gameId    String?
+  game      Game?        @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  start     DateTime     @db.Timestamptz(3)
+  end       DateTime     @db.Timestamptz(3)
+  people    Int
+  total     Decimal      @db.Decimal(10, 2)
+  deposit   Decimal      @db.Decimal(10, 2)
+  balance   Decimal      @db.Decimal(10, 2)
+  state     BookingState @default(PENDIENTE)
+  createdAt DateTime     @default(now()) @db.Timestamptz(3)
+  session   GameSession?
+  hold      Hold[]
+  payments  Payment[]
+
+  @@index([tableId, start, end])
+  @@index([clientId, state])
+}
+
+model GameSession {
+  id          String     @id @default(cuid())
+  bookingId   String     @unique
+  booking     Booking    @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  actualStart DateTime   @default(now()) @db.Timestamptz(3)
+  actualEnd   DateTime?  @db.Timestamptz(3)
+  uses        GameUse[]
+  incidents   Incident[]
+}
+
+model GameUse {
+  id          String      @id @default(cuid())
+  sessionId   String
+  session     GameSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  copyId      String
+  copy        Copy        @relation(fields: [copyId], references: [id], onDelete: Restrict)
+  deliveredAt DateTime    @default(now()) @db.Timestamptz(3)
+  returnedAt  DateTime?   @db.Timestamptz(3)
+
+  @@index([copyId, returnedAt])
+}
+
+model Rental {
+  pickup       DateTime?   @db.Timestamptz(3)
+  expires      DateTime?   @db.Timestamptz(3)
+  id           String      @id @default(cuid())
+  code         String      @unique
+  clientId     String
+  client       User        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  gameId       String
+  game         Game        @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  copyId       String?
+  copy         Copy?       @relation(fields: [copyId], references: [id], onDelete: Restrict)
+  price        Decimal     @db.Decimal(10, 2)
+  deposit      Decimal     @db.Decimal(10, 2)
+  lateRate     Decimal     @db.Decimal(10, 2)
+  durationDays Int         @default(3)
+  deliveredAt  DateTime?   @db.Timestamptz(3)
+  dueAt        DateTime?   @db.Timestamptz(3)
+  returnedAt   DateTime?   @db.Timestamptz(3)
+  penalty      Decimal     @default(0) @db.Decimal(10, 2)
+  debt         Decimal     @default(0) @db.Decimal(10, 2)
+  state        RentalState @default(SOLICITADO)
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  guarantee    Guarantee?
+  payments     Payment[]
+  incidents    Incident[]
+  hold         Hold?
+
+  @@index([expires])
+  @@index([clientId, state])
+  @@index([dueAt])
+}
+
+model Hold {
+ @@index([bookingId],map:"Hold_booking_idx")
+  id        String   @id @default(cuid())
+  copyId    String
+  copy      Copy     @relation(fields: [copyId], references: [id], onDelete: Restrict)
+  bookingId String?
+  booking   Booking? @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  rentalId  String?  @unique
+  rental    Rental?  @relation(fields: [rentalId], references: [id], onDelete: Restrict)
+  start     DateTime @db.Timestamptz(3)
+  end       DateTime @db.Timestamptz(3)
+  active    Boolean  @default(true)
+
+  @@index([copyId, active, start, end])
+}
+
+model Guarantee {
+  id         String  @id @default(cuid())
+  rentalId   String  @unique
+  rental     Rental  @relation(fields: [rentalId], references: [id], onDelete: Restrict)
+  received   Decimal @db.Decimal(10, 2)
+  deductions Decimal @default(0) @db.Decimal(10, 2)
+  refundable Decimal @default(0) @db.Decimal(10, 2)
+  returned   Decimal @default(0) @db.Decimal(10, 2)
+  settled    Boolean @default(false)
+}
+
+model Payment {
+  receipt       String?
+  refundAmount  Decimal?     @db.Decimal(10, 2)
+  destination   String?
+  reference     String?
+  refundedAt    DateTime?    @db.Timestamptz(3)
+  id            String       @id @default(cuid())
+  userId        String
+  user          User         @relation("Payer", fields: [userId], references: [id], onDelete: Restrict)
+  bookingId     String?
+  booking       Booking?     @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  rentalId      String?
+  rental        Rental?      @relation(fields: [rentalId], references: [id], onDelete: Restrict)
+  enrollmentId  String?
+  enrollment    Enrollment?  @relation(fields: [enrollmentId], references: [id], onDelete: Restrict)
+  kind          PaymentKind
+  method        String       @default("POR_DEFINIR")
+  amount        Decimal      @db.Decimal(10, 2)
+  state         PaymentState @default(PENDIENTE)
+  validatedById String?
+  validatedBy   User?        @relation("Validator", fields: [validatedById], references: [id], onDelete: Restrict)
+  validatedAt   DateTime?    @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, state])
+  @@index([bookingId])
+  @@index([rentalId])
+  @@index([enrollmentId])
+}
+
+model Event {
+  id          String       @id @default(cuid())
+  name        String
+  description String
+  image       String       @default("/art/game-placeholder.svg")
+  start       DateTime     @db.Timestamptz(3)
+  capacity    Int
+  price       Decimal      @db.Decimal(10, 2)
+  active      Boolean      @default(true)
+  enrollments Enrollment[]
+
+  @@index([start, active])
+}
+
+model Enrollment {
+  id        String          @id @default(cuid())
+  eventId   String
+  event     Event           @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  state     EnrollmentState @default(PENDIENTE)
+  createdAt DateTime        @default(now()) @db.Timestamptz(3)
+  payments  Payment[]
+
+  @@unique([eventId, userId])
+}
+
+model Incident {
+  id          String       @id @default(cuid())
+  rentalId    String?
+  rental      Rental?      @relation(fields: [rentalId], references: [id], onDelete: Restrict)
+  sessionId   String?
+  session     GameSession? @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  copyId      String?
+  copy        Copy?        @relation(fields: [copyId], references: [id], onDelete: Restrict)
+  description String
+  charge      Decimal      @default(0) @db.Decimal(10, 2)
+  resolved    Boolean      @default(false)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(3)
+}
+
+model Rate {
+  id          String   @id
+  amount      Decimal  @db.Decimal(10, 2)
+  active      Boolean  @default(true)
+  effectiveAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model Audit {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  entity    String
+  entityId  String
+  action    String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entity, entityId])
+}
+
+model Slide {
+  id       String  @id @default(cuid())
+  name     String
+  accent   String
+  tag      String
+  text     String
+  href     String
+  cta      String
+  image    String
+  position Int
+  active   Boolean @default(true)
+}
